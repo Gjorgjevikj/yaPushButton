@@ -1,0 +1,28 @@
+name: Unit Tests
+
+# Runs the host-side unit tests (extras/test) with g++ on Linux: the library logic is tested
+# with a simulated millis() and pin level, no board needed. Building on Linux also catches
+# case-sensitive include problems (e.g. "arduino.h" instead of "Arduino.h").
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/unit-tests.yml"
+      - "src/**"
+      - "extras/test/**"
+  push:
+    paths:
+      - ".github/workflows/unit-tests.yml"
+      - "src/**"
+      - "extras/test/**"
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: g++ -std=c++11 -Wall -Wextra -Wshadow -Werror -I extras/test/mock -I src extras/test/test_yaPushButton.cpp -o test_yaPushButton
+      - name: Run
+        run: ./test_yaPushButton

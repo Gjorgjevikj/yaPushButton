@@ -13,7 +13,7 @@ const int DEVICE_PIN = 9;
 
 // A simple button with debouncing (without autorepeat)
 PushButton<> Button1(PB_PIN_MINUS); 
-PushButton<> Button2(PB_PIN_START, 500); // this button will react after being depressed at least 0.5s
+PushButton<> Button2(PB_PIN_START, 500); // this button reacts only if still held 0.5 s after being pressed (and reports it then)
 PushButton<> Button3(PB_PIN_PLUS); 
 
 void setup() 
@@ -87,10 +87,12 @@ void loop()
     case BUTTON_PRESSED:
       Serial.println("Button#3 PRESSED"); 
       tone(BUZZER_PIN, 4000, 100);
-      break; // while the device is turned on the delay on button3 is prolonged
+      break;
     case BUTTON_RELEASED:
       Serial.println("Button#3 RELEASED"); 
       tone(BUZZER_PIN, 2000, 100);
+      break;
+    default: // BUTTON_NOCHANGE
       break;
   }
   

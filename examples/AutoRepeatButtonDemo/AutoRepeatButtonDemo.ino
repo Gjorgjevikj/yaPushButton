@@ -1,4 +1,3 @@
-//#define NDEBUG
 #include <yaPushButton.h>
 
 // Passive buzzer: D8
@@ -57,7 +56,6 @@ void setup()
   Button1.init();
   Button2.init();
   Button3.init();
-  //Button2.setRepeatAccelerateDelay(10UL); // will cause an assert to fail
 }
 
 void loop() 
@@ -81,26 +79,3 @@ void loop()
   delay(1);
 }
 
-
-// handle diagnostic information given by assertion and abort program execution:
-void __assert(const char *__func, const char *__file, int __lineno, const char *__sexp) {
-	// transmit diagnostic information through serial link. 
-	Serial.print(F("Assertion @ line# "));
-	Serial.print(__lineno, DEC);
-	Serial.print(F(" failed: ("));
-	Serial.print(__sexp);
-	Serial.print(F(") in "));
-	Serial.println(__func);
-//	Serial.println(__file);
-	Serial.flush();
-	// abort program execution.
-	//abort();
-	pinMode(LED_PIN, OUTPUT);
-	while (true)
-	{
-		digitalWrite(LED_PIN, HIGH);
-		delay(100);
-		digitalWrite(LED_PIN, LOW);
-		delay(100);
-	}
-}

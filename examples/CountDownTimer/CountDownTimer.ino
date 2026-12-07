@@ -70,7 +70,7 @@ public:
 		show();
 	}
 
-	void show(char *v) // display a string (first DISP_SIZE characters only)
+	void show(const char *v) // display a string (first DISP_SIZE characters only)
 	{
 		for (int i = DISP_SIZE - 1; i >= 0; i--)
 		{
@@ -103,9 +103,9 @@ private:
 };
 
 // Push buttons...
-// A button that when hold down autorepeats at first and then accelerates autorepeat (up to a certain point)
+// A button that when held down autorepeats at first and then accelerates autorepeat (up to a certain point)
 PushButtonAutoAcceleratedRepeat<> ButtonPlus(PLUS_PB_PIN); // + button
-// A button that when hold down autorepeats at first and then enters 2-nd speed of autorepeat
+// A button that when held down autorepeats at first and then enters 2nd speed of autorepeat
 PushButton2SpeedAutoRepeat<> ButtonMinus(MINUS_PB_PIN); // - button
 // A button without autorepeat
 PushButton<> ButtonStartStop(START_PB_PIN); // start / stop button
@@ -115,7 +115,7 @@ Display display;
 //Runtime globals
 
 // Pointer to the value to be changed by up/down button 
-// must be global as it is changed from an callback function with no arguments 
+// must be global as it is changed from a callback function with no arguments 
 // ToDo - implement void * as argument to the callback so no global will be needed
 int *pval;
 
@@ -128,7 +128,7 @@ uint8_t durs = 5; // duration 1-99
 template <typename T>
 inline bool valChange(T *pval, T changeBy, T lowLimit = (T)1, T upLimit = (T)99)
 {
-	if ((changeBy > 0) && (*pval > upLimit - changeBy) || (changeBy < 0) && (*pval < lowLimit - changeBy))
+	if (((changeBy > 0) && (*pval > upLimit - changeBy)) || ((changeBy < 0) && (*pval < lowLimit - changeBy)))
 		return false;
 	*pval += changeBy;
 	return true;
@@ -150,8 +150,8 @@ void mbService()
 		tone(BUZZER_PIN, 500, 40UL);
 }
 
-// Changes a value of an integer by given value (cahangBy), checking bounds
-void UpDownSet(int &v, void(*keypess_plusB)(), void(*keypess_minusB)())
+// Changes a value of an integer by given value (changeBy), checking bounds
+void UpDownSet(int &v, void(*keypress_plusB)(), void(*keypress_minusB)())
 {
 	// set the global pointer to point to the value to be changed by pressing the +/- button
 	pval = &v;
@@ -161,8 +161,8 @@ void UpDownSet(int &v, void(*keypess_plusB)(), void(*keypess_minusB)())
 	// display blinks to denote setting mode
 	display.blinkOn();
 
-	ButtonPlus.registerKeyPressCallback(keypess_plusB);
-	ButtonMinus.registerKeyPressCallback(keypess_minusB);
+	ButtonPlus.registerKeyPressCallback(keypress_plusB);
+	ButtonMinus.registerKeyPressCallback(keypress_minusB);
 
 	while (ButtonStartStop.stateChanged() != BUTTON_PRESSED) // press start button to exit setting
 	{
@@ -200,10 +200,10 @@ inline void LedOff()
 	digitalWrite(LED_PIN, LOW);   // turn the LED off 
 }
 
-void toogleLED()
+void toggleLED()
 {
 	static bool isOn = false;
-	isOn = !isOn; // change the isPressed
+	isOn = !isOn; // toggle the state
 	if (isOn)
 		LedOn();   // turn the LED on 
 	else
@@ -212,15 +212,14 @@ void toogleLED()
 
 byte CountDownMin(int &m) // in minutes
 {
-	unsigned long t = m * 60L * 1000L; // in milliseconds
+	unsigned long duration = m * 60000UL; // countdown duration in milliseconds
 	unsigned long start = millis();
-	/*unsigned*/ long endt = start + t;
-	unsigned long us; // current ms
+	unsigned long elapsed; // ms passed since start (millis() rollover safe)
 
 	display.clear();
-	while ((us = millis()) < endt)
+	while ((elapsed = millis() - start) < duration)
 	{
-		unsigned long remms = endt - us; // remaining ms
+		unsigned long remms = duration - elapsed; // remaining ms
 		unsigned int rems = remms / 1000; // remaining s
 		int remm = rems / 60 + 1; // remaining minutes
 
@@ -252,15 +251,18 @@ byte CountDownMin(int &m) // in minutes
 			return (1); // stopped
 		}
 
-		// if button + or - is pressed (buy not both simultaneously) increase / decrease time by 1 minute
+		// if button + or - is pressed (but not both simultaneously) increase / decrease time by 1 minute
 		if (!(ButtonPlus.isPressed() && ButtonMinus.isPressed()))
 		{
 			int premm = remm;
 			pval = &remm;
 			ButtonPlus.handle();
 			ButtonMinus.handle();
-			if (premm != remm) // increased / decreased
-				valChange(&endt, (remm - premm) * 1000L * 60L, 1000 * 60L, 99000 * 60L);
+			// increased / decreased (pbService/mbService keep remm in 1..99, so the remaining time stays positive)
+			if (remm > premm)
+				duration += (unsigned long)(remm - premm) * 60000UL;
+			else if (remm < premm)
+				duration -= (unsigned long)(premm - remm) * 60000UL;
 		}
 	}
 	return(0); // finished regularly
@@ -270,23 +272,11 @@ byte CountEnded()
 {
 	display.show("CE");
 	display.blinkOff();
-	unsigned long updperiod = 100, lastupd = millis();
-	uint8_t brightneidxchange = 1, brightneidx = 0;
 
 	while (ButtonStartStop.stateChanged() != BUTTON_RELEASED
 		&& ButtonPlus.stateChanged() != BUTTON_RELEASED
 		&& ButtonMinus.stateChanged() != BUTTON_RELEASED)
 	{
-		if (millis() - lastupd > updperiod)
-		{
-			lastupd = millis();
-			if (brightneidx == 0)
-				brightneidxchange = 1;
-			else if (brightneidx == 4)
-				brightneidxchange = -1;
-			brightneidx += brightneidxchange;
-		}
-
 		if (ButtonStartStop.isPressed() || ButtonPlus.isPressed() || ButtonMinus.isPressed())
 		{
 			display.show("--");

@@ -1,39 +1,78 @@
-// PushButton.h
-// (yet another) set of classes for pushbutton debouncing
-// supports active high and active low pushbuttons
-// debouncing, autorepeat and acceleration of autorepeat
-// (c) Dejan Gjorgjevikj, 2018
-// 09.11.2023 - added "this->" before some function calls to satisfy modern compilers
-// 02.08.2025 - bunch of spelling mistakes in the comments corrected
+/**
+  @file yaPushButton.h
+  @brief yaPushButton: (Yet Another) Push Button library for Arduino - debouncing, press/release events,
+  autorepeat with two speeds or gradual acceleration
 
-#ifndef _YAPUSHBUTTON_h
-#define _YAPUSHBUTTON_h
+  @author Dejan Gjorgjevikj
+  @version 1.0.0
 
-#define _YAPUSHBUTTON_VERSION 0.91.0.3
+Header only, polling based (call the functions from loop()), works on any architecture.
+Supports active low (default) and active high buttons.
 
-#if defined(ARDUINO) && ARDUINO >= 100
-	#include "arduino.h"
-#else
-	#include "WProgram.h"
-#endif
+Quick reference (see examples/SimplePushButtonDemo and examples/AutoRepeatButtonDemo):
+\code
+    #include <yaPushButton.h>
 
-#ifndef NDEBUG
-#define __ASSERT_USE_STDERR
-#include <assert.h>
-#endif
+    PushButton<> button(2);                             // active low button on pin 2, 50 ms debounce
+    PushButtonAutoRepeat<> plus(3, onPlus);             // calls onPlus() on press and while held
 
+    setup(): button.init(); plus.init();
+    loop():  if (button.stateChanged() == BUTTON_PRESSED) { ... }
+             plus.handle();
+\endcode
+
+History:
+- 2018 - v0.9 initial version (c) Dejan Gjorgjevikj
+- 09.11.2023 - added "this->" before some function calls to satisfy modern compilers
+- 02.08.2025 - spelling mistakes in the comments corrected
+- 07.12.2026 - v1.0.0:
+  - fixed: Arduino.h include case (Linux/macOS builds), NULL callback call,
+    stateChanged()/heldDown() interfering with each other, duplicate keypress on a glitch while held,
+    accelerated repeat ignoring repeatDelayAcc
+  - removed assert() (no longer forces assert configuration on sketches), internal
+    getSinglePress()/setSinglePress() removed from the public interface, all members initialized
+  - version macros, stateChanged() returns ButtonStateChange, isDown() (debounced state),
+    consistent parameter names, template parameter ACTIVE_HIGH, internal pull-down for active high
+    buttons where available, exact (drift free) autorepeat periods
+*/
+
+#ifndef YAPUSHBUTTON_H
+#define YAPUSHBUTTON_H
+
+/// Library version (major, minor, patch and as a string)
+#define YAPUSHBUTTON_VERSION_MAJOR 1
+#define YAPUSHBUTTON_VERSION_MINOR 0
+#define YAPUSHBUTTON_VERSION_PATCH 0
+#define YAPUSHBUTTON_VERSION "1.0.0"
+
+#include <Arduino.h>
+
+/// The result of PushButton::stateChanged()
 enum ButtonStateChange { BUTTON_NOCHANGE, BUTTON_PRESSED, BUTTON_RELEASED };
 
 /// <summary>
-/// PushButton Template Class 
+/// PushButton Template Class
 /// </summary>
 /// <remarks>
 /// Implements a basic push button functionality with debouncing
-/// ACT determines active low = false (default) 
-/// - push button that connects to GND when pressed 
-/// or active high push button
+/// ACTIVE_HIGH = false (default): active low push button that connects the pin to GND when pressed
+/// (the internal pull-up is used)
+/// ACTIVE_HIGH = true: active high push button that connects the pin to VCC when pressed
+/// (the internal pull-down is used where the board has one, otherwise an external pull-down resistor is needed)
+///
+/// How debouncing works: when a change of the pin is spotted, the button waits for
+/// the debounce delay to pass and then reads the pin once more. Only if the new state
+/// is still there, the change is accepted (reported). Bouncing during the delay is ignored.
+/// As a consequence:
+/// - a press (or release) is reported debounceDelay milliseconds after it happens
+/// - a press shorter than debounceDelay is ignored, so a long debounce delay
+///   (e.g. 500 ms) can be used to react only to buttons that are still held after that time
+/// - a short glitch while the button is held (or released) is ignored
+///
+/// All functions are meant to be called from loop() (polling) - they are not interrupt safe.
 /// </remarks>
-template < bool ACT = false >
+/// <typeparam name="ACTIVE_HIGH">false (default): active low button, true: active high button</typeparam>
+template < bool ACTIVE_HIGH = false >
 class PushButton
 {
  protected:
@@ -44,59 +83,81 @@ class PushButton
 	 unsigned long debounceDelay; 
 
 // operation
-/// <summary> the last time the output pin was toggled </summary> 
-	 unsigned long stateChangedTimeStamp;  
-/// <summary> true while waiting for button to stabilize - waiting for the debounce time to pass </summary> 
-	 bool debounceWaiting : 1; 
-/// <summary> the previous state of the button </summary> 
+/// <summary> the time the last (not yet debounced) change of the pin was spotted </summary>
+	 unsigned long stateChangedTimeStamp;
+/// <summary> the time the current (debounced) press started </summary>
+	 unsigned long pressedTimeStamp;
+/// <summary> true while waiting for button to stabilize - waiting for the debounce time to pass </summary>
+	 bool debounceWaiting : 1;
+/// <summary> the debounced state of the button (true = pressed) </summary>
 	 bool previousButtonState : 1 ;
+/// <summary> the state last reported by stateChanged() </summary>
+	 bool reportedState : 1 ;
 
-/// <summary> !!! used for autorepeat feature in derived class PushButtonAutoRepeat but allocated here as bit field to save memory </summary> 
-	 bool singlePress : 1 ; 
+/// <summary> !!! used for autorepeat feature in derived class PushButtonAutoRepeat but allocated here as bit field to save memory </summary>
+	 bool singlePress : 1 ;
+
+	/// <summary> Reads the pin and updates the debounced state </summary>
+	/// <remarks> Shared by stateChanged() and heldDown(), so they can be called in any order
+	/// and any number of times without stealing state changes from each other </remarks>
+	void update()
+	{
+		bool currentButtonState = isPressed(); // read the state of the button
+
+		if (debounceWaiting) // are we waiting for the debounce period to pass?
+		{
+			if (millis() - stateChangedTimeStamp > debounceDelay) // been waiting long enough
+			{
+				debounceWaiting = false;
+				if (previousButtonState != currentButtonState) // the change is confirmed
+				{
+					previousButtonState = currentButtonState;
+					if (currentButtonState) // press confirmed - it started when the change was spotted
+						pressedTimeStamp = stateChangedTimeStamp;
+				}
+			}
+		}
+		else if (previousButtonState != currentButtonState) // spotted a change, start waiting for it to stabilize
+		{
+			debounceWaiting = true;
+			stateChangedTimeStamp = millis(); // mark the time the state change was spotted
+		}
+	}
+
+	/// <summary> The button is (debounced) pressed but a possible release is being debounced </summary>
+	/// <remarks> Used by the autorepeat classes to pause repeating until it is known if it is a release or a glitch </remarks>
+	bool releasePending() const
+	{
+		return debounceWaiting && previousButtonState;
+	}
 
  public:
 	 /// <summary> PushButton constructor </summary>
-	 /// <param name="pbPin"> The pin the button is connected to </param>
+	 /// <param name="Pin"> The pin the button is connected to </param>
 	 /// <param name="DebounceDelay"> The delay in milliseconds for debouncing </param>
-	PushButton(byte pbPin, unsigned long DebounceDelay = 50) : 
-		pin(pbPin), debounceDelay(DebounceDelay), 
-		debounceWaiting(false), previousButtonState(false) 
+	PushButton(byte Pin, unsigned long DebounceDelay = 50) :
+		pin(Pin), debounceDelay(DebounceDelay), stateChangedTimeStamp(0), pressedTimeStamp(0),
+		debounceWaiting(false), previousButtonState(false), reportedState(false), singlePress(false)
 	{ }
 
 	/// <summary> initializes the PushButton object </summary>
 	void init()
 	{
-		pinMode(pin, ACT ? INPUT : INPUT_PULLUP); // active low	
-		// stateChangedTimeStamp = 0;
+#ifdef INPUT_PULLDOWN
+		pinMode(pin, ACTIVE_HIGH ? INPUT_PULLDOWN : INPUT_PULLUP); // use the internal pull-down where the board has one
+#else
+		pinMode(pin, ACTIVE_HIGH ? INPUT : INPUT_PULLUP); // active high buttons need an external pull-down resistor
+#endif
 		debounceWaiting = false; // not in debounce
 		previousButtonState = false; // not pressed
-	}
-
-	/// <summary> The button press has been registered before autorepeat is triggered </summary>
-	/// <returns> Has the button press already been registered </returns>
-	/// <remarks> provides access to bitmapped variable in the base class for derived classes 
-	/// Workaround for Arduino compiler (avr-gcc and others) problems https://pastebin.com/hFNx3FVG
-	/// as accessing protected members of a template base class from indirectly derived classes is not suppoted by this compiler 
-	/// as of 22.07.2018 </remarks>
-	bool getSinglePress()
-	{
-		return singlePress;
-	}
-	/// <summary> Mark that the button press has been registered before autorepeat is triggered </summary>
-	/// <remarks> provides access to bitmapped variable in the base class for derived classes 
-	/// Workaround for Arduino compiler (avr-gcc and others) problems https://pastebin.com/hFNx3FVG
-	/// as accessing protected members of a template base class from indirectly derived classes is not suppoted by this compiler 
-	/// as of 22.07.2018 </remarks>
-	void setSinglePress(bool v)
-	{
-		singlePress = v;
+		reportedState = false;
 	}
 
 	/// <summary> Sets the debouncing delay </summary>
-	/// <param name="delay"> The delay in milliseconds for debouncing </param>
-	void setDebounceDelay(unsigned long delay)
+	/// <param name="DebounceDelay"> The delay in milliseconds for debouncing </param>
+	void setDebounceDelay(unsigned long DebounceDelay)
 	{
-		debounceDelay = delay;
+		debounceDelay = DebounceDelay;
 	}
 
 	/// <summary> Gets the debouncing delay </summary>
@@ -106,44 +167,38 @@ class PushButton
 		return debounceDelay;
 	}
 
-	/// <summary> Is the button (held) pressed or not </summary>
-	/// <returns> true if the button is pressed in the moment </returns>
+	/// <summary> Is the button pressed in the moment (raw pin state, not debounced) </summary>
+	/// <returns> true if the pin reads as pressed right now </returns>
+	/// <remarks> Use isDown() for the debounced state </remarks>
 	bool isPressed()
 	{
-		// if ACT is false (button active low) being pressedDebounced means reding low signal
-		return ACT ? digitalRead(pin) : !digitalRead(pin);
+		// if ACTIVE_HIGH is false (button active low) being pressed means reading a low signal
+		// (this is the raw, not debounced state of the pin)
+		return digitalRead(pin) == (ACTIVE_HIGH ? HIGH : LOW); // compare explicitly - on some cores digitalRead() returns an enum (PinStatus)
+	}
+
+	/// <summary> Is the button pressed (debounced state) </summary>
+	/// <returns> true if the button is pressed - the press has been confirmed after the debounce delay </returns>
+	/// <remarks> Does not interfere with stateChanged() or heldDown() </remarks>
+	bool isDown()
+	{
+		update();
+		return previousButtonState;
 	}
 
 	/// <summary> Detect state change of a button </summary>
 	/// <returns> BUTTON_PRESSED, BUTTON_RELEASED or BUTTON_NOCHANGE </returns>
-	/// <remark> returns BUTTON_PRESSED if the button has been pressed, but only after the debounce time has passed 
+	/// <remarks> returns BUTTON_PRESSED if the button has been pressed, but only after the debounce time has passed 
 	/// BUTTON_RELEASED if the button has been released but only after the debounce time has passed 
 	/// otherwise returns BUTTON_NOCHANGE.
-	/// To be called repeatedly in a loop </remark>
-	byte stateChanged()
+	/// To be called repeatedly in a loop </remarks>
+	ButtonStateChange stateChanged()
 	{
-		byte r = BUTTON_NOCHANGE; 
-		bool currentButtonState = isPressed(); // read the state of the button
-
-		if (debounceWaiting) // are we waiting for the debounce period to pass?
-		{
-			if (millis() - stateChangedTimeStamp > debounceDelay) // been waiting long enough
-			{
-				if (previousButtonState ^ currentButtonState) // is last recorded previous state different from current 
-					r = (previousButtonState<<1) | currentButtonState;
-				debounceWaiting = false;
-				previousButtonState = currentButtonState; // change current state
-			}
-		}
-		else // !debounceWaiting
-		{ // Have we spotted a state change from previous?
-			if (previousButtonState ^ currentButtonState) // has been pressed (was up and is down now) or release (was down and is up now)
-			{
-				debounceWaiting = true; // mark that we are starting the wait to stabilize 
-				stateChangedTimeStamp = millis(); // mark the time the state change was spotted
-			} // still return no-change at this point...
-		}
-		return r;
+		update();
+		if (reportedState == previousButtonState) // no (debounced) change since the last report
+			return BUTTON_NOCHANGE;
+		reportedState = previousButtonState;
+		return reportedState ? BUTTON_PRESSED : BUTTON_RELEASED;
 	}
 };
 
@@ -152,22 +207,42 @@ class PushButton
 /// </summary>
 /// <remarks>
 /// Implements a push button functionality with debouncing and autorepeat features
-/// ACT determines active low = false (default) 
-/// - push button that connects to GND when pressed 
-/// or active high push button
-/// adds autorepeat features and callback function to be called automatically when the button is pressedDebounced
-/// keeps track of the time the button has been held pressedDebounced
+/// ACTIVE_HIGH = false (default): active low push button (connects the pin to GND when pressed),
+/// ACTIVE_HIGH = true: active high push button (see PushButton)
+/// adds autorepeat features and callback function to be called automatically when the button is pressed
+/// keeps track of the time the button has been held pressed
 /// </remarks>
-template < bool ACT = false >
-class PushButtonAutoRepeat : public PushButton<ACT>
+/// <typeparam name="ACTIVE_HIGH">false (default): active low button, true: active high button</typeparam>
+template < bool ACTIVE_HIGH = false >
+class PushButtonAutoRepeat : public PushButton<ACTIVE_HIGH>
 {
-	using PushButton<ACT>::debounceWaiting;
-	using PushButton<ACT>::singlePress;
-	using PushButton<ACT>::stateChangedTimeStamp;
-	using PushButton<ACT>::debounceDelay;
-	using PushButton<ACT>::previousButtonState;
-
 protected:
+	// protected (not private) so that the classes derived from this one can use them too
+	using PushButton<ACTIVE_HIGH>::singlePress;
+	using PushButton<ACTIVE_HIGH>::pressedTimeStamp;
+	using PushButton<ACTIVE_HIGH>::previousButtonState;
+
+	/// <summary> Calls the registered callback function (if any) </summary>
+	void fire()
+	{
+		if (keyPressCallback)
+			keyPressCallback();
+	}
+
+	/// <summary> Checks if a repeat period has passed since the last keypress, and if so advances the timing </summary>
+	/// <param name="Period"> The repeat period in milliseconds </param>
+	/// <returns> true if a new keypress is due </returns>
+	/// <remarks> Keeps an exact rate (no drift); if the loop was delayed for longer than a period
+	/// it restarts from now (no burst of catch-up keypresses) </remarks>
+	bool repeatDue(unsigned long Period)
+	{
+		unsigned long since = millis() - lastChangeTime;
+		if (since < Period)
+			return false;
+		lastChangeTime = (since >= 2 * Period) ? millis() : lastChangeTime + Period;
+		return true;
+	}
+
 	/// <summary> the delay before autorepeat begins </summary> 
 	unsigned long repeatDelay; 
 	/// <summary> the auto repeating period </summary> 
@@ -181,41 +256,39 @@ protected:
 
 public:
 	/// <summary> PushButtonAutoRepeat constructor </summary>
-	/// <param name="pbPin"> The pin the button is connected to </param>
-	/// <param name="KeyPressCallBackFunction"> The function to be called on each keypress </param>
+	/// <param name="Pin"> The pin the button is connected to </param>
+	/// <param name="KeyPressCallbackFunction"> The function to be called on each keypress </param>
 	/// <param name="RepeatDelay"> The delay in milliseconds before autorepeat begins </param>
 	/// <param name="AutoRepeatingPeriod"> The period in milliseconds at which a new keypress will be automatically produced </param>
 	/// <param name="DebounceDelay"> The delay in milliseconds for debouncing </param>
-	PushButtonAutoRepeat(byte pbPin, void(*KeyPressCallBackFunction)() = NULL, 
+	PushButtonAutoRepeat(byte Pin, void(*KeyPressCallbackFunction)() = NULL, 
 		unsigned long RepeatDelay = 500, unsigned long AutoRepeatingPeriod = 200, unsigned long DebounceDelay = 50) :
-		PushButton<ACT>(pbPin, DebounceDelay), keyPressCallback(KeyPressCallBackFunction), 
-		repeatDelay(RepeatDelay), repeatPeriod(AutoRepeatingPeriod)
-	{ 
-		singlePress = false;
-	}
+		PushButton<ACTIVE_HIGH>(Pin, DebounceDelay), repeatDelay(RepeatDelay), repeatPeriod(AutoRepeatingPeriod),
+		keyPressCallback(KeyPressCallbackFunction), lastChangeTime(0)
+	{ }
 
 	/// <summary> initializes the PushButtonAutoRepeat object </summary>
 	void init()
 	{
-		PushButton<ACT>::init();
+		PushButton<ACTIVE_HIGH>::init();
 		singlePress = false;
 	}
 
 	/// <summary> Registers the callback function to be called on each keypress </summary>
-	/// <param name="keyPressFunction"> The function to be called on each keypress </param>
-	void registerKeyPressCallback(void(*keyPressFunction)())
+	/// <param name="KeyPressCallbackFunction"> The function to be called on each keypress </param>
+	void registerKeyPressCallback(void(*KeyPressCallbackFunction)())
 	{
-		keyPressCallback = keyPressFunction;
+		keyPressCallback = KeyPressCallbackFunction;
 	}
 
-	/// <summary> Sets the delay the button has to be hold pressed before autorepeat starts </summary>
+	/// <summary> Sets the delay the button has to be held pressed before autorepeat starts </summary>
 	/// <param name="RepeatDelay"> The delay in milliseconds before autorepeat begins </param>
 	void setRepeatDelay(unsigned long RepeatDelay)
 	{
 		repeatDelay = RepeatDelay;
 	}
 
-	/// <summary> get the delay the button has to be hold pressed before autorepeat starts </summary>
+	/// <summary> Gets the delay the button has to be held pressed before autorepeat starts </summary>
 	/// <returns> The delay in milliseconds before autorepeat begins </returns>
 	unsigned long getRepeatDelay() const
 	{
@@ -237,64 +310,38 @@ public:
 	}
 
 	/// <summary> For how long the button has been held pressed </summary>
-	/// <returns> the time in milliseconds the button is being held pressed </returns>
+	/// <returns> the time in milliseconds the button is being held pressed (measured from the start of the press),
+	/// 0 if the button is not (debounced) pressed </returns>
+	/// <remarks> Does not interfere with stateChanged() - both can be used on the same button in any order </remarks>
 	unsigned long heldDown()
 	{
-		unsigned long r = 0UL;
-		bool currentButtonState = this->isPressed();
-
-		if (debounceWaiting) // are we waiting for the debounce period to pass?
-		{
-			unsigned long duration = millis() - stateChangedTimeStamp;
-			if (duration > debounceDelay) // been waiting long enough
-			{
-				if (!previousButtonState && currentButtonState) // was Up and is Down now (hass been pressed)
-					r = duration;
-				debounceWaiting = false;
-				previousButtonState = currentButtonState;
-			}
-		}
-		else // !debounceWaiting
-		{ // Have we spotted a state change from previous?
-			if (previousButtonState ^ currentButtonState) // has just been pressed 
-			{
-				debounceWaiting = true; // mark that we are starting the wait to stabilize
-				stateChangedTimeStamp = millis(); // mark the time the state change was spotted
-			}
-			else // no change in isPressed (either was and is up, or was and is down)
-			{
-				if (previousButtonState && currentButtonState) // was and still is down (beeing held pressed)
-					r = millis() - stateChangedTimeStamp;
-				else
-					previousButtonState = currentButtonState;
-			} 
-		}
-		return r;
+		this->update();
+		if (!previousButtonState) // not pressed (debounced)
+			return 0UL;
+		unsigned long r = millis() - pressedTimeStamp;
+		return r ? r : 1UL; // 0 means "not pressed", so never return it while pressed
 	}
 
 	/// <summary> To be called repeatedly in a loop (services auto repeating calls) </summary>
-	/// <remark> The callback function has to be registered first
-	/// keeps track on the button isPressed nad calls the callback function 
-	/// one call after the debounce time has passed and than if the button is still being held down 
-	/// for more than repeatDelay ms, autorepeat starts calling the function every repeatPeriod ms </remark> 
+	/// <remarks> The callback function should be registered first (otherwise nothing is called)
+	/// keeps track of the button state and calls the callback function
+	/// one call after the debounce time has passed and then, if the button is still being held down 
+	/// for more than repeatDelay ms, autorepeat starts calling the function every repeatPeriod ms </remarks> 
 	void handle()
 	{
 		unsigned long bpDur = heldDown(); // will return value > 0 if the button is pressed
-		if (!singlePress && bpDur) // > debounceDelay) // first notice of this keypress
+		if (!singlePress && bpDur) // first notice of this keypress
 		{
-			keyPressCallback();
+			fire();
 			singlePress = true;
 			lastChangeTime = millis();
 		}
-		if (bpDur > repeatDelay) // has been held pressed Debounced for more than repeatDelay ms
+		if (bpDur > repeatDelay && !this->releasePending()) // held pressed for more than repeatDelay ms (pause while a release is being debounced)
 		{
-			if (millis() - lastChangeTime > repeatPeriod) // if the period for repeating has passed, fire another press
-			{
-				keyPressCallback();
-				lastChangeTime = millis();
-			}
+			if (repeatDue(repeatPeriod)) // if the period for repeating has passed, fire another press
+				fire();
 		}
-		if (bpDur == 0) // button is released - reset isPressed
+		if (bpDur == 0) // button is released (debounced) - reset the single press flag
 			singlePress = false;
 	}
 };
@@ -305,58 +352,54 @@ public:
 /// <remarks>
 /// Implements a push button functionality with debouncing and autorepeat feature with slow and faster speed
 /// starts to repeat faster after the button has been held longer
-/// ACT determines active low = false (default) 
-/// - push button that connects to GND when pressed 
-/// or active high push button
-/// adds autorepeat features and callback function to be called automatically when the button is pressedDebounced
+/// ACTIVE_HIGH = false (default): active low push button (connects the pin to GND when pressed),
+/// ACTIVE_HIGH = true: active high push button (see PushButton)
+/// adds autorepeat features and callback function to be called automatically when the button is pressed
 /// keeps track of the time the button has been held pressed
 /// </remarks>
-template < bool ACT = false >
-class PushButton2SpeedAutoRepeat : public PushButtonAutoRepeat<ACT>
+/// <typeparam name="ACTIVE_HIGH">false (default): active low button, true: active high button</typeparam>
+template < bool ACTIVE_HIGH = false >
+class PushButton2SpeedAutoRepeat : public PushButtonAutoRepeat<ACTIVE_HIGH>
 {
-	using PushButtonAutoRepeat<ACT>::lastChangeTime;
-	using PushButtonAutoRepeat<ACT>::repeatDelay;
-	using PushButtonAutoRepeat<ACT>::repeatPeriod;
-
 protected:
-	/// <summary> when hold down the delay before autorepeat changes to faster speed </summary> 
-	unsigned long repeatDelayAcc; // has to be greater than repeatDelay
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::singlePress;
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::lastChangeTime;
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::repeatDelay;
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::repeatPeriod;
+
+	/// <summary> when held down the delay before autorepeat changes to faster speed </summary>
+	unsigned long repeatDelayAcc; // if not greater than repeatDelay, autorepeat starts at the faster speed
 	/// <summary> the period for faster auto repeating </summary> 
 	unsigned long repeatPeriodAcc;
 
 public:
 	/// <summary> PushButton2SpeedAutoRepeat constructor </summary>
-	/// <param name="pbPin"> The pin the button is connected to </param>
-	/// <param name="KeyPressCallBackFunction"> The function to be called on each keypress </param>
+	/// <param name="Pin"> The pin the button is connected to </param>
+	/// <param name="KeyPressCallbackFunction"> The function to be called on each keypress </param>
 	/// <param name="RepeatDelay"> The delay in milliseconds before autorepeat begins </param>
 	/// <param name="AutoRepeatingPeriod"> The period in milliseconds at which a new keypress will be automatically produced </param>
-	/// <param name="RepeatAccelerateDelay"> The delay before autorepeat starts to accelerate </param>
+	/// <param name="RepeatDelayAcc"> The delay before autorepeat starts to accelerate </param>
 	/// <param name="RepeatPeriodAcc"> The period in milliseconds for autorepeat at faster speed </param>
 	/// <param name="DebounceDelay"> The delay in milliseconds for debouncing </param>
-	PushButton2SpeedAutoRepeat(byte pbPin, void(*KeyPressCallBackFunction)() = NULL,
+	PushButton2SpeedAutoRepeat(byte Pin, void(*KeyPressCallbackFunction)() = NULL,
 		unsigned long RepeatDelay = 500, unsigned long AutoRepeatingPeriod = 200,
-		unsigned long RepeatAccelerateDelay = 2000, unsigned long RepeatPeriodAcc = 50, unsigned long DebounceDelay = 50)
-		: PushButtonAutoRepeat<ACT>(pbPin, KeyPressCallBackFunction, RepeatDelay, AutoRepeatingPeriod, DebounceDelay),
-		repeatDelayAcc(RepeatAccelerateDelay), repeatPeriodAcc(RepeatPeriodAcc) 
+		unsigned long RepeatDelayAcc = 2000, unsigned long RepeatPeriodAcc = 50, unsigned long DebounceDelay = 50)
+		: PushButtonAutoRepeat<ACTIVE_HIGH>(Pin, KeyPressCallbackFunction, RepeatDelay, AutoRepeatingPeriod, DebounceDelay),
+		repeatDelayAcc(RepeatDelayAcc), repeatPeriodAcc(RepeatPeriodAcc) 
 	{ 
-#ifndef NDEBUG
-		assert(RepeatAccelerateDelay > RepeatDelay); 
-#endif
 	}
 
 	/// <summary> Sets the delay before accelerated autorepeat begins </summary>
-	/// <param name="RepeatAccelerateDelay"> The delay in milliseconds before accelerated autorepeat begins </param>
-	void setRepeatAccelerateDelay(unsigned long RepeatAccelerateDelay)
+	/// <param name="RepeatDelayAcc"> The delay in milliseconds before accelerated autorepeat begins
+	/// (should be greater than RepeatDelay, otherwise autorepeat starts at the faster speed) </param>
+	void setRepeatDelayAcc(unsigned long RepeatDelayAcc)
 	{
-		repeatDelayAcc = RepeatAccelerateDelay;
-#ifndef NDEBUG
-		assert(repeatDelayAcc > repeatDelay);
-#endif
+		repeatDelayAcc = RepeatDelayAcc;
 	}
 
 	/// <summary> Gets the delay the button has to be held pressed before accelerated autorepeat begins </summary>
 	/// <returns> The delay in milliseconds before accelerated autorepeat begins </returns>
-	unsigned long getRepeatAccelerateDelay() const
+	unsigned long getRepeatDelayAcc() const
 	{
 		return repeatDelayAcc;
 	}
@@ -376,42 +419,28 @@ public:
 	}
 
 	/// <summary> To be called repeatedly in a loop (services auto repeating calls) </summary>
-	/// <remark> The callback function has to be registered first
-	/// keeps track on the button isPressed nad calls the callback function 
-	/// one call after the debounce time has passed and than if the button is still being held down 
+	/// <remarks> The callback function should be registered first (otherwise nothing is called)
+	/// keeps track of the button state and calls the callback function
+	/// one call after the debounce time has passed and then, if the button is still being held down 
 	/// for more than repeatDelay ms, autorepeat starts calling the function every repeatPeriod ms 
-	/// after repeatDelayAcc milliseconds starts to autorepeat at faster speed </remark> 
+	/// after repeatDelayAcc milliseconds starts to autorepeat at faster speed
+	/// (replaces PushButtonAutoRepeat::handle()) </remarks> 
 	void handle()
 	{
 		unsigned long bpDur = this->heldDown();
-		if (!this->getSinglePress() && bpDur> this->getDebounceDelay())
+		if (!singlePress && bpDur) // first notice of this keypress
 		{
-			this->keyPressCallback();
-			this->setSinglePress(true);
+			this->fire();
+			singlePress = true;
 			lastChangeTime = millis();
 		}
-		if (bpDur > repeatDelay)
+		if (bpDur > repeatDelay && !this->releasePending())
 		{
-			unsigned long now = millis();
-			if (bpDur > repeatDelayAcc)
-			{
-				if (now - lastChangeTime > repeatPeriodAcc)
-				{
-					this->keyPressCallback();
-					lastChangeTime = now;
-				}
-			}
-			else
-			{
-				if (now - lastChangeTime > repeatPeriod)
-				{
-					this->keyPressCallback();
-					lastChangeTime = now;
-				}
-			}
+			if (this->repeatDue(bpDur > repeatDelayAcc ? repeatPeriodAcc : repeatPeriod)) // faster after repeatDelayAcc
+				this->fire();
 		}
 		if (bpDur == 0)
-			this->setSinglePress(false);
+			singlePress = false;
 	}
 };
 
@@ -421,21 +450,22 @@ public:
 /// <remarks>
 /// Implements a push button functionality with debouncing and autorepeat feature with acceleration
 /// repeats faster as the button is being held longer
-/// ACT determines active low = false (default) 
-/// - push button that connects to GND when pressed 
-/// or active high push button
-/// adds autorepeat features and callback function to be called automatically when the button is pressedDebounced
+/// ACTIVE_HIGH = false (default): active low push button (connects the pin to GND when pressed),
+/// ACTIVE_HIGH = true: active high push button (see PushButton)
+/// adds autorepeat features and callback function to be called automatically when the button is pressed
 /// keeps track of the time the button has been held pressed
 /// </remarks>
+/// <typeparam name="ACTIVE_HIGH">false (default): active low button, true: active high button</typeparam>
 // adds acceleration (faster repeat rate) as the button is being held pressed longer
-template < bool ACT = false >
-class PushButtonAutoAcceleratedRepeat : public PushButtonAutoRepeat<ACT>
+template < bool ACTIVE_HIGH = false >
+class PushButtonAutoAcceleratedRepeat : public PushButtonAutoRepeat<ACTIVE_HIGH>
 {
-	using PushButtonAutoRepeat<ACT>::lastChangeTime;
-	using PushButtonAutoRepeat<ACT>::repeatDelay;
-	using PushButtonAutoRepeat<ACT>::repeatPeriod;
-
 protected:
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::singlePress;
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::lastChangeTime;
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::repeatDelay;
+	using PushButtonAutoRepeat<ACTIVE_HIGH>::repeatPeriod;
+
 	/// <summary> when held down the delay before autorepeat starts to accelerate </summary> 
 	unsigned long repeatDelayAcc; 
 	/// <summary> the acceleration factor </summary> 
@@ -447,46 +477,40 @@ protected:
 
 public:
 	/// <summary> PushButtonAutoAcceleratedRepeat constructor </summary>
-	/// <param name="pbPin"> The pin the button is connected to </param>
-	/// <param name="KeyPressCallBackFunction"> The function to be called on each keypress </param>
+	/// <param name="Pin"> The pin the button is connected to </param>
+	/// <param name="KeyPressCallbackFunction"> The function to be called on each keypress </param>
 	/// <param name="RepeatDelay"> The delay in milliseconds before autorepeat begins </param>
 	/// <param name="AutoRepeatingPeriod"> The period in milliseconds at which a new keypress will be automatically produced </param>
 	/// <param name="RepeatDelayAcc"> The delay before autorepeat starts to accelerate </param>
-	/// <param name="RepeatAcc"> The the acceleration in milliseconds the RepeatDelay will be shortened on each update </param>
-	/// <param name="repeatMinPeriod"> The period in milliseconds below which it will not accelerate </param>
+	/// <param name="RepeatAcc"> The acceleration: milliseconds by which the repeat period is shortened on each repeat (after RepeatDelayAcc) </param>
+	/// <param name="RepeatMinPeriod"> The period in milliseconds below which it will not accelerate </param>
 	/// <param name="DebounceDelay"> The delay in milliseconds for debouncing </param>
-	PushButtonAutoAcceleratedRepeat(byte pbPin, void(*KeyPressCallBackFunction)() = NULL,
+	PushButtonAutoAcceleratedRepeat(byte Pin, void(*KeyPressCallbackFunction)() = NULL,
 		unsigned long RepeatDelay = 500, unsigned long AutoRepeatingPeriod = 200, 
 		unsigned long RepeatDelayAcc = 2000, unsigned long RepeatAcc = 10, 
-		unsigned long repeatMinPeriod = 20, unsigned long DebounceDelay = 50)
-		: PushButtonAutoRepeat<ACT>(pbPin, KeyPressCallBackFunction, RepeatDelay,
+		unsigned long RepeatMinPeriod = 20, unsigned long DebounceDelay = 50)
+		: PushButtonAutoRepeat<ACTIVE_HIGH>(Pin, KeyPressCallbackFunction, RepeatDelay,
 			AutoRepeatingPeriod, DebounceDelay), repeatDelayAcc(RepeatDelayAcc), 
-			repeatAcc(RepeatAcc), repeatMinPeriod(repeatMinPeriod) 
-	{ 
-#ifndef NDEBUG
-		assert(repeatDelayAcc > repeatDelay);
-#endif
-	}
+			repeatAcc(RepeatAcc), repeatMinPeriod(RepeatMinPeriod), currentRepeatPeriod(AutoRepeatingPeriod)
+	{ }
 
 	/// <summary> Sets the delay before accelerated autorepeat begins </summary>
-	/// <param name="RepeatDelayAcc"> The delay in milliseconds before accelerated autorepeat begins </param>
-	void setRepeatAccelerateDelay(unsigned long RepeatDelayAcc)
+	/// <param name="RepeatDelayAcc"> The delay in milliseconds before accelerated autorepeat begins
+	/// (if not greater than RepeatDelay, autorepeat accelerates from the first repeat) </param>
+	void setRepeatDelayAcc(unsigned long RepeatDelayAcc)
 	{
 		repeatDelayAcc = RepeatDelayAcc;
-#ifndef NDEBUG
-		assert(repeatDelayAcc > repeatDelay);
-#endif
 	}
 
 	/// <summary> Gets the delay the button has to be held pressed before accelerated autorepeat begins </summary>
 	/// <returns> The delay in milliseconds before accelerated autorepeat begins </returns>
-	unsigned long getRepeatAccelerateDelay() const
+	unsigned long getRepeatDelayAcc() const
 	{
 		return repeatDelayAcc;
 	}
 
 	/// <summary> Sets the acceleration rate </summary>
-	/// <param name="RepeatAcc"> The decrement in milliseconds at which the delay befor the automatically produced kepresses will be generated</param>
+	/// <param name="RepeatAcc"> The amount in milliseconds by which the repeat period is shortened after each automatically produced keypress </param>
 	void setRepeatAcc(unsigned long RepeatAcc)
 	{
 		repeatAcc = RepeatAcc;
@@ -514,36 +538,40 @@ public:
 	}
 
 	/// <summary> To be called repeatedly in a loop (services auto repeating calls) </summary>
-	/// <remark> The callback function has to be registered first
-	/// keeps track on the button isPressed nad calls the callback function 
-	/// one call after the debounce time has passed and than if the button is still being held down 
+	/// <remarks> The callback function should be registered first (otherwise nothing is called)
+	/// keeps track of the button state and calls the callback function
+	/// one call after the debounce time has passed and then, if the button is still being held down 
 	/// for more than repeatDelay ms, autorepeat starts calling the function every repeatPeriod ms 
-	/// after configured milliseconds starts to accelerate autorepeat at given factor </remark> 
+	/// after repeatDelayAcc milliseconds starts to accelerate autorepeat by repeatAcc down to repeatMinPeriod
+	/// (replaces PushButtonAutoRepeat::handle()) </remarks> 
 	void handle()
 	{
 		unsigned long bpDur = this->heldDown();
-		if (!this->getSinglePress() && bpDur > this->getDebounceDelay())
+		if (!singlePress && bpDur) // first notice of this keypress
 		{
-			this->keyPressCallback();
-			this->setSinglePress(true);
+			this->fire();
+			singlePress = true;
 			lastChangeTime = millis();
 			currentRepeatPeriod = repeatPeriod;
 		}
-		if (bpDur > repeatDelay)
+		if (bpDur > repeatDelay && !this->releasePending())
 		{
-			unsigned long now = millis();
-			if (now - lastChangeTime > currentRepeatPeriod + repeatMinPeriod)
+			if (this->repeatDue(currentRepeatPeriod))
 			{
-				if (currentRepeatPeriod>= repeatAcc)
-					currentRepeatPeriod-= repeatAcc;
-				this->keyPressCallback();
-				lastChangeTime = now;
+				this->fire();
+				if (bpDur > repeatDelayAcc) // held long enough - accelerate (shorten the period) down to repeatMinPeriod
+				{
+					if (currentRepeatPeriod >= repeatMinPeriod + repeatAcc)
+						currentRepeatPeriod -= repeatAcc;
+					else if (currentRepeatPeriod > repeatMinPeriod)
+						currentRepeatPeriod = repeatMinPeriod;
+				}
 			}
 		}
 		if (bpDur == 0)
-			this->setSinglePress(false);
+			singlePress = false;
 	}
 };
 
-#endif
+#endif // YAPUSHBUTTON_H
 

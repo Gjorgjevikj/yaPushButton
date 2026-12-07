@@ -16,23 +16,15 @@ PushButtonAutoAcceleratedRepeat	KEYWORD1
 # Methods and Functions (KEYWORD2)
 #######################################
 
-## PushButton
+# PushButton
 init	KEYWORD2
-getSinglePress	KEYWORD2
-setSinglePress	KEYWORD2
 setDebounceDelay	KEYWORD2
 getDebounceDelay	KEYWORD2
 isPressed	KEYWORD2
+isDown	KEYWORD2
 stateChanged	KEYWORD2
 
-## PushButtonAutoRepeat
-init	KEYWORD2
-getSinglePress	KEYWORD2
-setSinglePress	KEYWORD2
-setDebounceDelay	KEYWORD2
-getDebounceDelay	KEYWORD2
-isPressed	KEYWORD2
-stateChanged	KEYWORD2
+# PushButtonAutoRepeat
 registerKeyPressCallback	KEYWORD2
 setRepeatDelay	KEYWORD2
 getRepeatDelay	KEYWORD2
@@ -41,9 +33,17 @@ getRepeatPeriod	KEYWORD2
 heldDown	KEYWORD2
 handle	KEYWORD2
 
-#######################################
-# Instances (KEYWORD2)
-#######################################
+# PushButton2SpeedAutoRepeat
+setRepeatAccelerateDelay	KEYWORD2
+getRepeatAccelerateDelay	KEYWORD2
+setRepeatPeriodAcc	KEYWORD2
+getRepeatPeriodAcc	KEYWORD2
+
+# PushButtonAutoAcceleratedRepeat
+setRepeatAcc	KEYWORD2
+getRepeatAcc	KEYWORD2
+setRepeatMinPeriod	KEYWORD2
+getRepeatMinPeriod	KEYWORD2
 
 #######################################
 # Constants (LITERAL1)
@@ -52,3 +52,4 @@ handle	KEYWORD2
 BUTTON_NOCHANGE	LITERAL1
 BUTTON_PRESSED	LITERAL1
 BUTTON_RELEASED	LITERAL1
+YAPUSHBUTTON_VERSION	LITERAL1
