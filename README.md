@@ -86,7 +86,7 @@ When a change of the pin is spotted, the library waits for the debounce delay (5
 - a press shorter than `DebounceDelay` is ignored - a long delay (e.g. 500 ms) can be used to react only to a button that is still held after that time,
 - a short glitch while the button is held (or released) is ignored.
 
-`isPressed()` returns the raw pin state (not debounced); `isDown()` returns the debounced state. `stateChanged()`, `isDown()`, `heldDown()` and `handle()` share the same debounced state, so they can all be used on the same button, in any order.
+`isPressed()` returns the debounced state; `isDown()` returns the raw pin state (not debounced). `stateChanged()`, `isPressed()`, `heldDown()` and `handle()` share the same debounced state, so they can all be used on the same button, in any order.
 
 ## Choosing a class
 
@@ -110,8 +110,8 @@ All times are in milliseconds. Parameters with defaults can be left out (from th
 | `PushButton<> b(Pin, DebounceDelay = 50);` | Create a button |
 | `b.init();` | Set the pin mode. Call it in `setup()` |
 | `b.stateChanged()` | `BUTTON_PRESSED` or `BUTTON_RELEASED` once per (debounced) change, otherwise `BUTTON_NOCHANGE` |
-| `b.isDown()` | Is the button pressed (debounced) |
-| `b.isPressed()` | Is the button pressed right now (raw pin state, not debounced) |
+| `b.isPressed()` | Is the button pressed (debounced) |
+| `b.isDown()` | Is the button down right now (raw pin state, not debounced) |
 | `b.setDebounceDelay(ms);` / `b.getDebounceDelay()` | Change / read the debounce delay |
 
 **PushButtonAutoRepeat** - everything above, plus
@@ -184,6 +184,7 @@ GitHub Actions run these tests, compile all examples for Arduino Uno, ESP8266, E
 - A press or release is reported `DebounceDelay` ms after it happens, and presses shorter than that are ignored.
 - The callback has no parameters; use a global variable (or a separate function per button) to know which value to change.
 - A press and release that both happen between two calls of `stateChanged()` are not reported.
+- Before 1.0, `isPressed()` returned the raw pin state; it now returns the debounced state, and `isDown()` returns the raw state.
 
 Comments and issues are welcome.
 

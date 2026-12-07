@@ -25,7 +25,7 @@ History:
 - 2018 - v0.9 initial version (c) Dejan Gjorgjevikj
 - 09.11.2023 - added "this->" before some function calls to satisfy modern compilers
 - 02.08.2025 - spelling mistakes in the comments corrected
-- 07.12.2026 - v1.0.0 first release
+- 07.12.2026 - v1.0.0 first release; note: isPressed() now returns the debounced state - use isDown() for the raw pin state that isPressed() returned before 1.0
 */
 
 #ifndef YAPUSHBUTTON_H
@@ -94,7 +94,7 @@ class PushButton
 	/// and any number of times without stealing state changes from each other </remarks>
 	void update()
 	{
-		bool currentButtonState = isPressed(); // read the state of the button
+		bool currentButtonState = isDown(); // read the (raw) state of the button
 
 		if (debounceWaiting) // are we waiting for the debounce period to pass?
 		{
@@ -159,10 +159,10 @@ class PushButton
 		return debounceDelay;
 	}
 
-	/// <summary> Is the button pressed in the moment (raw pin state, not debounced) </summary>
+	/// <summary> Is the button down in the moment (raw pin state, not debounced) </summary>
 	/// <returns> true if the pin reads as pressed right now </returns>
-	/// <remarks> Use isDown() for the debounced state </remarks>
-	bool isPressed()
+	/// <remarks> Use isPressed() for the debounced state. Before 1.0 this was isPressed() </remarks>
+	bool isDown()
 	{
 		// if ACTIVE_HIGH is false (button active low) being pressed means reading a low signal
 		// (this is the raw, not debounced state of the pin)
@@ -171,8 +171,9 @@ class PushButton
 
 	/// <summary> Is the button pressed (debounced state) </summary>
 	/// <returns> true if the button is pressed - the press has been confirmed after the debounce delay </returns>
-	/// <remarks> Does not interfere with stateChanged() or heldDown() </remarks>
-	bool isDown()
+	/// <remarks> A state, not an event: true for as long as the button is held. Does not interfere with stateChanged() or heldDown().
+	/// Use isDown() for the raw pin state </remarks>
+	bool isPressed()
 	{
 		update();
 		return previousButtonState;

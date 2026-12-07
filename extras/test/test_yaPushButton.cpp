@@ -108,14 +108,14 @@ static void test_millis_rollover()
     CHECK_EQ(calls.size(), 1 + 4); // first press + repeats at 500, 700, 900, 1100 ms of holding (1300 ms hold)
 }
 
-static void test_isDown_vs_isPressed()
+static void test_isPressed_vs_isDown()
 {
     reset(); PushButton<> b(2); b.init();
     int down = 0, rawOnly = 0;
     for (unsigned long t = 0; t < 600; t++)
     {
         mock_millis = t; setPressed(press100to400(t));
-        bool raw = b.isPressed(), deb = b.isDown();
+        bool raw = b.isDown(), deb = b.isPressed();
         if (deb) down++;
         if (raw && !deb) rawOnly++;
     }
@@ -270,7 +270,7 @@ int main()
     test_short_tap_is_ignored();
     test_active_high();
     test_millis_rollover();
-    test_isDown_vs_isPressed();
+    test_isPressed_vs_isDown();
     test_autorepeat_timing();
     test_glitch_while_held_no_duplicate();
     test_no_repeat_after_release();

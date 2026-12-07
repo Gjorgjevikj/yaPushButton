@@ -58,8 +58,8 @@ void toggleDevice()
 
 void loop() 
 {
-  // light the led while any of the buttons is being held down
-  if(Button1.isPressed() || Button2.isPressed() || Button3.isPressed())
+  // light the led while any of the buttons is being held down (raw state - reacts immediately, without the debounce delay)
+  if(Button1.isDown() || Button2.isDown() || Button3.isDown())
     digitalWrite(LED_PIN, HIGH);
   else    
     digitalWrite(LED_PIN, LOW);
