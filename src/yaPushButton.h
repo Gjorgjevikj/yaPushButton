@@ -25,15 +25,7 @@ History:
 - 2018 - v0.9 initial version (c) Dejan Gjorgjevikj
 - 09.11.2023 - added "this->" before some function calls to satisfy modern compilers
 - 02.08.2025 - spelling mistakes in the comments corrected
-- 07.12.2026 - v1.0.0:
-  - fixed: Arduino.h include case (Linux/macOS builds), NULL callback call,
-    stateChanged()/heldDown() interfering with each other, duplicate keypress on a glitch while held,
-    accelerated repeat ignoring repeatDelayAcc
-  - removed assert() (no longer forces assert configuration on sketches), internal
-    getSinglePress()/setSinglePress() removed from the public interface, all members initialized
-  - version macros, stateChanged() returns ButtonStateChange, isDown() (debounced state),
-    consistent parameter names, template parameter ACTIVE_HIGH, internal pull-down for active high
-    buttons where available, exact (drift free) autorepeat periods
+- 07.12.2026 - v1.0.0 first release
 */
 
 #ifndef YAPUSHBUTTON_H

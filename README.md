@@ -22,7 +22,6 @@ Reading a push button looks simple, but a real button *bounces*: for a few milli
 - [Examples](#examples)
 - [Tests](#tests)
 - [Limitations](#limitations)
-- [Changes in 1.0.0](#changes-in-100)
 - [License](#license)
 
 ## Installation
@@ -185,13 +184,6 @@ GitHub Actions run these tests, compile all examples for Arduino Uno, ESP8266, E
 - A press or release is reported `DebounceDelay` ms after it happens, and presses shorter than that are ignored.
 - The callback has no parameters; use a global variable (or a separate function per button) to know which value to change.
 - A press and release that both happen between two calls of `stateChanged()` are not reported.
-
-## Changes in 1.0.0
-
-- Fixed: builds on Linux/macOS (`Arduino.h` include), crash when `handle()` is called without a callback, `stateChanged()` and `handle()`/`heldDown()` stealing state changes from each other, duplicate keypress on a short glitch while held, `PushButtonAutoAcceleratedRepeat` ignoring `RepeatDelayAcc`.
-- `RepeatMinPeriod` is now the actual minimum repeat period; autorepeat periods are exact (no drift).
-- New: `isDown()` (debounced state), `YAPUSHBUTTON_VERSION` macros, internal pull-down for active high buttons where available; `stateChanged()` returns `ButtonStateChange` (add `default: break;` to a `switch` on it to avoid a compiler warning).
-- Removed: `getSinglePress()`/`setSinglePress()` (internal), `assert()` checks.
 
 Comments and issues are welcome.
 
