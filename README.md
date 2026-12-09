@@ -26,10 +26,12 @@ Reading a push button looks simple, but a real button *bounces*: for a few milli
 
 ## Installation
 
-1. Download the repository as a ZIP (**Code → Download ZIP**) and in the Arduino IDE use **Sketch → Include Library → Add .ZIP Library...**,
-2. or clone it into your `Documents/Arduino/libraries/` folder: `git clone https://github.com/Gjorgjevikj/yaPushButton`
+In the Arduino IDE open **Tools → Manage Libraries...**, search for **yaPushButton** and click **Install**.
+With arduino-cli: `arduino-cli lib install yaPushButton`.
 
-Then restart the IDE. The examples appear under **File → Examples → yaPushButton**.
+Manual installation: download the repository as a ZIP (**Code → Download ZIP**) and use **Sketch → Include Library → Add .ZIP Library...**, or clone it into your `Documents/Arduino/libraries/` folder (`git clone https://github.com/Gjorgjevikj/yaPushButton`) and restart the IDE.
+
+The examples appear under **File → Examples → yaPushButton**.
 
 ## Wiring
 
